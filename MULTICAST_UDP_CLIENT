@@ -1,0 +1,82 @@
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <stdio.h>
+#include <string.h>
+
+#pragma comment(lib, "ws2_32.lib")
+
+#define GROUP_IP   "239.1.2.3"     // multicast-адрес группы (VIP)
+#define GROUP_PORT 5002
+#define BUFLEN     1024
+
+int main()
+{
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        printf("WSAStartup failed: %d\n", WSAGetLastError());
+        return 1;
+    }
+
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        printf("socket failed: %d\n", WSAGetLastError());
+        WSACleanup();
+        return 1;
+    }
+
+    // Разрешаем нескольким процессам на одной машине слушать один порт
+    BOOL bOpt = TRUE;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (char*)&bOpt, sizeof(bOpt));
+
+    // Привязываемся к порту на всех интерфейсах
+    sockaddr_in local = {};
+    local.sin_family = AF_INET;
+    local.sin_port = htons(GROUP_PORT);
+    local.sin_addr.s_addr = INADDR_ANY;
+
+    if (bind(s, (sockaddr*)&local, sizeof(local)) == SOCKET_ERROR) {
+        printf("bind error %d\n", WSAGetLastError());
+        closesocket(s);
+        WSACleanup();
+        return 1;
+    }
+
+    // ВСТУПАЕМ В ГРУППУ (подписка на VIP)
+    ip_mreq mreq = {};
+    mreq.imr_multiaddr.s_addr = inet_addr(GROUP_IP);
+    mreq.imr_interface.s_addr = INADDR_ANY;   // через интерфейс по умолчанию
+
+    if (setsockopt(s, IPPROTO_IP, IP_ADD_MEMBERSHIP,
+        (char*)&mreq, sizeof(mreq)) == SOCKET_ERROR) {
+        printf("IP_ADD_MEMBERSHIP failed: %d\n", WSAGetLastError());
+        closesocket(s);
+        WSACleanup();
+        return 1;
+    }
+
+    printf("Subscribed to VIP group %s:%d, waiting...\n", GROUP_IP, GROUP_PORT);
+
+    while (true) {
+        char buf[BUFLEN];
+        sockaddr_in from = {};
+        int fromLen = sizeof(from);
+
+        int n = recvfrom(s, buf, sizeof(buf) - 1, 0, (sockaddr*)&from, &fromLen);
+        if (n == SOCKET_ERROR) {
+            printf("recvfrom error %d\n", WSAGetLastError());
+            continue;
+        }
+        buf[n] = 0;
+
+        printf("VIP message from %s:%d -> %s\n",
+            inet_ntoa(from.sin_addr), ntohs(from.sin_port), buf);
+    }
+
+    // Выход из группы (по-хорошему — при закрытии)
+    setsockopt(s, IPPROTO_IP, IP_DROP_MEMBERSHIP, (char*)&mreq, sizeof(mreq));
+
+    closesocket(s);
+    WSACleanup();
+    return 0;
+}
