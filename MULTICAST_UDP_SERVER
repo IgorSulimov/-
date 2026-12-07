@@ -1,0 +1,55 @@
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <stdio.h>
+#include <string.h>
+
+#pragma comment(lib, "ws2_32.lib")
+
+#define GROUP_IP   "239.1.2.3"
+#define GROUP_PORT 5002
+
+int main()
+{
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        printf("WSAStartup failed: %d\n", WSAGetLastError());
+        return 1;
+    }
+
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        printf("socket failed: %d\n", WSAGetLastError());
+        WSACleanup();
+        return 1;
+    }
+    int ttl = 1;
+    setsockopt(s, IPPROTO_IP, IP_MULTICAST_TTL, (char*)&ttl, sizeof(ttl));
+
+    sockaddr_in group = {};
+    group.sin_family = AF_INET;
+    group.sin_port = htons(GROUP_PORT);
+    group.sin_addr.s_addr = inet_addr(GROUP_IP);
+
+    printf("Multicast (VIP) sender to %s:%d\n", GROUP_IP, GROUP_PORT);
+
+    int counter = 0;
+    while (true) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "VIP message #%d", ++counter);
+
+        if (sendto(s, msg, (int)strlen(msg), 0,
+            (sockaddr*)&group, sizeof(group)) == SOCKET_ERROR) {
+            printf("sendto error %d\n", WSAGetLastError());
+        }
+        else {
+            printf("Sent: %s\n", msg);
+        }
+
+        Sleep(2000);
+    }
+
+    closesocket(s);
+    WSACleanup();
+    return 0;
+}
