@@ -1,0 +1,76 @@
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <stdio.h>
+#include <string.h>
+
+#pragma comment(lib, "ws2_32.lib")
+
+#define BROADCAST_PORT 5000
+#define BUFLEN 1024
+
+int main()
+{
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        printf("WSAStartup failed: %d\n", WSAGetLastError());
+        return 1;
+    }
+
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        printf("socket failed: %d\n", WSAGetLastError());
+        WSACleanup();
+        return 1;
+    }
+
+    // Без этой опции sendto на широковещательный адрес вернёт WSAEACCES (10013)
+    BOOL bOpt = TRUE;
+    if (setsockopt(s, SOL_SOCKET, SO_BROADCAST, (char*)&bOpt, sizeof(bOpt)) == SOCKET_ERROR) {
+        printf("setsockopt SO_BROADCAST failed: %d\n", WSAGetLastError());
+        closesocket(s);
+        WSACleanup();
+        return 1;
+    }
+
+    // Приёмник тоже нужно привязать, чтобы получить ответ от сервера
+    sockaddr_in local = {};
+    local.sin_family = AF_INET;
+    local.sin_port = htons(0);            // любой свободный порт
+    local.sin_addr.s_addr = INADDR_ANY;
+    bind(s, (sockaddr*)&local, sizeof(local));
+
+    sockaddr_in server = {};
+    server.sin_family = AF_INET;
+    server.sin_port = htons(BROADCAST_PORT);
+    server.sin_addr.s_addr = inet_addr("255.255.255.255");
+
+    const char* msg = "Hello BROADCAST from client";
+    if (sendto(s, msg, (int)strlen(msg), 0,
+        (sockaddr*)&server, sizeof(server)) == SOCKET_ERROR) {
+        printf("sendto error %d\n", WSAGetLastError());
+        closesocket(s);
+        WSACleanup();
+        return 1;
+    }
+    printf("Sent broadcast: %s\n", msg);
+
+    // Ждём ответ
+    char buf[BUFLEN];
+    sockaddr_in from = {};
+    int fromLen = sizeof(from);
+
+    int n = recvfrom(s, buf, sizeof(buf) - 1, 0, (sockaddr*)&from, &fromLen);
+    if (n == SOCKET_ERROR) {
+        printf("recvfrom error %d\n", WSAGetLastError());
+    }
+    else {
+        buf[n] = 0;
+        printf("Reply from %s:%d -> %s\n",
+            inet_ntoa(from.sin_addr), ntohs(from.sin_port), buf);
+    }
+
+    closesocket(s);
+    WSACleanup();
+    return 0;
+}
